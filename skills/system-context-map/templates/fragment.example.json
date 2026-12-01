@@ -1,0 +1,37 @@
+{
+  "_comment": "Shape of one slice-worker fragment. Any subset of sections is allowed. Ids for units/entrypoints must match the bootstrap map. Findings may use any SM-### id: merge renumbers them.",
+  "architecture": {
+    "units": [{ "id": "orders-svc", "path": "services/orders", "responsibility": "Owns the order lifecycle.", "conventions": ["Controllers -> Service -> Repository"],
+                "key_files": [{ "path": "services/orders/src/main/java/shop/orders/OrderService.java", "why": "transition point" }] }],
+    "entrypoints": [{ "id": "EP-0002", "unit": "orders-svc", "type": "http", "name": "/orders/{id}/cancel", "description": "customer cancels a pending order", "auth": "customer JWT", "machines": ["orders.order"] }],
+    "decisions": [{ "id": "ADR-orders-1", "title": "Status stored as varchar, not enum", "inferred": true, "decision": "...", "consequences": "...", "evidence": ["services/orders/db/V3__orders.sql:7"] }]
+  },
+  "domain": {
+    "capabilities": [{ "id": "CAP-cancel-order", "name": "Cancel order", "description": "...", "units": ["orders-svc"], "entrypoints": ["EP-0002"], "machines": ["orders.order"],
+                       "business_rules": ["BR-003"], "flow": ["POST /orders/{id}/cancel", "check status", "set cancelled", "emit order.cancelled"] }],
+    "business_rules": [{ "id": "BR-003", "rule": "Only pending orders can be cancelled", "kind": "workflow", "applies_to": ["orders.order"],
+                         "enforced_at": ["services/orders/src/main/java/shop/orders/OrderController.java:90"], "confidence": "confirmed" }],
+    "glossary": [{ "term": "Cancellation", "definition": "...", "synonyms": ["void"], "code_names": ["OrderStatus.CANCELLED"], "machines": ["orders.order"] }]
+  },
+  "machines": [{
+    "id": "orders.order", "name": "Order lifecycle", "kind": "entity", "explicitness": "partial", "unit": "orders-svc", "summary": "...",
+    "carriers": [{ "name": "orders.status", "storage": "db", "location": "services/orders/db/V3__orders.sql:7" }],
+    "states": [{ "name": "pending", "encoding": "status='pending'", "initial": true, "max_dwell": "1h" }, { "name": "cancelled", "encoding": "status='cancelled'", "terminal": true }],
+    "transitions": [{ "from": "pending", "to": "cancelled", "trigger": { "type": "api", "name": "POST /orders/{id}/cancel" }, "guard": "status=='pending'", "guard_enforcement": "app_check",
+                      "emits": ["order.cancelled"], "writers": ["services/orders/src/main/java/shop/orders/OrderController.java:88"] }],
+    "readers": [{ "location": "web/src/pages/OrderPage.tsx:44", "kind": "ui", "states": ["pending", "cancelled"] }],
+    "invariants": ["Only OrderService.transition() may write orders.status"],
+    "files": ["services/orders/src/main/java/shop/orders/OrderController.java"], "tables": ["orders"],
+    "testing": { "state_setup": [{ "state": "pending", "recipe": "OrderFixtures.pendingOrder()" }],
+                 "coverage": [{ "transition": "pending->cancelled", "status": "uncovered" }],
+                 "suggested_tests": [{ "title": "cancel from pending", "type": "unit", "priority": "p1", "given": "pending order", "when": "POST cancel", "then": "status cancelled, order.cancelled emitted" }] },
+    "observability": { "logs": [{ "message": "Order {} cancelled by customer {}", "level": "info", "transition": "pending->cancelled", "location": "services/orders/src/main/java/shop/orders/OrderController.java:93" }] },
+    "debugging": { "symptoms": [{ "symptom": "Cancel button does nothing", "likely_causes": ["order no longer pending"], "checks": ["SELECT status FROM orders WHERE id=<id>"] }] },
+    "change_guide": { "extension_points": [{ "location": "services/orders/src/main/java/shop/orders/OrderService.java:100", "description": "ALLOWED transitions map" }] },
+    "finding_ids": ["SM-001"]
+  }],
+  "findings": [{ "id": "SM-001", "machine_id": "orders.order", "class": "check_then_act", "title": "...", "label": "likely", "unverified_step": "...", "impact": "money",
+                 "sequence": [{ "step": "...", "location": "services/orders/src/main/java/shop/orders/OrderController.java:90" }] }],
+  "unreviewed_candidates": [{ "location": "services/orders/src/main/java/shop/orders/Legacy.java:1", "signals": ["status_write"], "reason": "generated code, skipped" }],
+  "meta": { "coverage": { "slices_done": 1, "enriched": ["machines", "domain"] } }
+}

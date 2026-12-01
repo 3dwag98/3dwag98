@@ -1,0 +1,331 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "system-context-map/v2",
+  "title": "System Context Map",
+  "description": "Evidence-backed, machine-readable context for a codebase (monolith or microservices): architecture, functional domain, state machines, tests, operations and change guidance. Consumed by jira-to-pr, test generation, production debugging and feature work, through the CLI (sysmap.py), the local MCP server (mcp_server.py) or directly as JSON.",
+  "type": "object",
+  "required": ["schema_version", "meta", "architecture", "machines", "findings"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "const": "2.0" },
+    "meta": { "$ref": "#/$defs/meta" },
+    "architecture": { "$ref": "#/$defs/architecture" },
+    "domain": { "$ref": "#/$defs/domain" },
+    "machines": { "type": "array", "items": { "$ref": "#/$defs/machine" } },
+    "findings": { "type": "array", "items": { "$ref": "#/$defs/finding" } },
+    "testing": { "$ref": "#/$defs/testing" },
+    "operations": { "$ref": "#/$defs/operations" },
+    "change_guide": { "$ref": "#/$defs/change_guide_global" },
+    "insights": { "$ref": "#/$defs/insights" },
+    "unreviewed_candidates": {
+      "type": "array",
+      "items": { "type": "object", "required": ["location", "reason"],
+        "properties": { "location": { "$ref": "#/$defs/loc" }, "signals": { "$ref": "#/$defs/strs" }, "reason": { "type": "string" } } }
+    },
+    "dismissed": {
+      "type": "array",
+      "items": { "type": "object", "required": ["location", "reason"],
+        "properties": { "location": { "$ref": "#/$defs/loc" }, "reason": { "type": "string" } } }
+    },
+    "fix_candidates": {
+      "type": "array",
+      "items": { "type": "object", "required": ["title", "acceptance_criteria"],
+        "properties": {
+          "id": { "type": "string" }, "machine_id": { "type": "string" }, "finding_ids": { "$ref": "#/$defs/strs" },
+          "title": { "type": "string" }, "summary": { "type": "string" },
+          "acceptance_criteria": { "$ref": "#/$defs/strs", "description": "Given/When/Then preferred" },
+          "risk": { "enum": ["low", "medium", "high"] }, "estimated_files": { "$ref": "#/$defs/strs" } } }
+    }
+  },
+  "$defs": {
+    "strs": { "type": "array", "items": { "type": "string" } },
+    "loc": { "type": "string", "pattern": "^[^\\s]+:[0-9]+(-[0-9]+)?$", "description": "path:line or path:start-end relative to repo root; 'repo//path:line' in multi-repo maps" },
+    "locs": { "type": "array", "items": { "$ref": "#/$defs/loc" } },
+    "evidence": { "type": "array", "items": { "type": "string" }, "description": "path:line or path (for whole-file evidence such as manifests)" },
+    "meta": {
+      "type": "object",
+      "required": ["repos", "generated_at", "mode", "coverage"],
+      "properties": {
+        "title": { "type": "string" },
+        "repos": { "type": "array", "minItems": 1, "items": { "type": "object", "required": ["name", "commit"],
+          "properties": { "name": { "type": "string" }, "commit": { "type": "string" }, "branch": { "type": "string" }, "root": { "type": "string" } } } },
+        "generated_at": { "type": "string" },
+        "mode": { "enum": ["bootstrap", "full", "scoped", "incremental", "diff"] },
+        "scope": { "$ref": "#/$defs/strs" },
+        "generator": { "type": "object" },
+        "notes": { "$ref": "#/$defs/strs", "description": "steering notes from system-map.config.json" },
+        "coverage": { "type": "object", "required": ["slices_total", "slices_done"],
+          "properties": {
+            "slices_total": { "type": "integer" }, "slices_done": { "type": "integer" },
+            "candidates_total": { "type": "integer" }, "candidates_traced": { "type": "integer" },
+            "findings_dropped_in_verification": { "type": "integer" },
+            "enriched": { "$ref": "#/$defs/strs", "description": "sections filled by model passes, e.g. machines, domain, testing" },
+            "not_covered": { "$ref": "#/$defs/strs" } } },
+        "history": { "type": "array", "items": { "type": "object" } }
+      }
+    },
+    "architecture": {
+      "type": "object",
+      "required": ["units"],
+      "properties": {
+        "summary": { "type": "string" },
+        "style": { "type": "string", "description": "e.g. modular monolith, microservices, event-driven, layered MVC" },
+        "quality_goals": { "$ref": "#/$defs/strs" },
+        "constraints": { "$ref": "#/$defs/strs" },
+        "tech_stack": { "type": "array", "items": { "type": "object", "required": ["category", "technology"],
+          "properties": { "category": { "type": "string" }, "technology": { "type": "string" }, "version": { "type": "string" },
+            "units": { "$ref": "#/$defs/strs" }, "evidence": { "$ref": "#/$defs/evidence" } } } },
+        "units": { "type": "array", "items": { "$ref": "#/$defs/unit" } },
+        "modules": { "type": "array", "items": { "type": "object", "required": ["id", "unit"],
+          "properties": { "id": { "type": "string" }, "unit": { "type": "string" }, "name": { "type": "string" },
+            "responsibility": { "type": "string" }, "files": { "type": "integer" }, "loc": { "type": "integer" }, "test_files": { "type": "integer" } } } },
+        "dependencies": { "type": "array", "items": { "type": "object", "required": ["from", "to", "type"],
+          "properties": { "from": { "type": "string" }, "to": { "type": "string" },
+            "type": { "enum": ["import", "http", "grpc", "graphql", "event", "db_shared", "library", "file", "other"] },
+            "detail": { "type": "string" }, "count": { "type": "integer" }, "evidence": { "$ref": "#/$defs/evidence" } } } },
+        "external_systems": { "type": "array", "items": { "type": "object", "required": ["id", "name"],
+          "properties": { "id": { "type": "string" }, "name": { "type": "string" }, "type": { "type": "string" },
+            "used_by": { "$ref": "#/$defs/strs" }, "purpose": { "type": "string" }, "evidence": { "$ref": "#/$defs/evidence" } } } },
+        "datastores": { "type": "array", "items": { "type": "object", "required": ["id", "type"],
+          "properties": { "id": { "type": "string" }, "type": { "type": "string" }, "technology": { "type": "string" },
+            "used_by": { "$ref": "#/$defs/strs" },
+            "tables": { "type": "array", "items": { "type": "object", "required": ["name"],
+              "properties": { "name": { "type": "string" }, "owner_unit": { "type": "string" }, "written_by": { "$ref": "#/$defs/strs" },
+                "read_by": { "$ref": "#/$defs/strs" }, "machines": { "$ref": "#/$defs/strs" }, "description": { "type": "string" },
+                "evidence": { "$ref": "#/$defs/evidence" } } } } } } },
+        "messaging": { "type": "array", "items": { "type": "object", "required": ["name"],
+          "properties": { "name": { "type": "string" }, "type": { "type": "string" }, "broker": { "type": "string" },
+            "producers": { "$ref": "#/$defs/strs" }, "consumers": { "$ref": "#/$defs/strs" }, "schema": { "type": "string" },
+            "delivery": { "type": "string", "description": "at-least-once, exactly-once, fire-and-forget..." },
+            "machines": { "$ref": "#/$defs/strs" }, "orphan": { "type": ["string", "null"] } } } },
+        "entrypoints": { "type": "array", "items": { "type": "object", "required": ["id", "unit", "type", "name"],
+          "properties": { "id": { "type": "string" }, "unit": { "type": "string" },
+            "type": { "enum": ["http", "grpc", "graphql", "consumer", "job", "cli", "ui_route", "webhook", "other"] },
+            "method": { "type": "string" }, "name": { "type": "string" }, "handler": { "type": "string" }, "loc": { "type": "string" },
+            "auth": { "type": "string" }, "description": { "type": "string" },
+            "machines": { "$ref": "#/$defs/strs" }, "capabilities": { "$ref": "#/$defs/strs" } } } },
+        "crosscutting": { "type": "array", "items": { "type": "object", "required": ["concern", "approach"],
+          "properties": { "concern": { "type": "string" }, "approach": { "type": "string" }, "evidence": { "$ref": "#/$defs/evidence" } } } },
+        "decisions": { "type": "array", "items": { "type": "object", "required": ["id", "title"],
+          "properties": { "id": { "type": "string" }, "title": { "type": "string" }, "status": { "type": "string" }, "context": { "type": "string" },
+            "decision": { "type": "string" }, "consequences": { "type": "string" }, "inferred": { "type": "boolean" },
+            "evidence": { "$ref": "#/$defs/evidence" } } } },
+        "deployment": { "type": "array", "items": { "type": "object", "required": ["unit"],
+          "properties": { "unit": { "type": "string" }, "runtime": { "type": "string" }, "infra": { "type": "string" },
+            "replicas": { "type": "string" }, "evidence": { "$ref": "#/$defs/evidence" } } } },
+        "commands": { "type": "array", "items": { "type": "object", "required": ["purpose", "command"],
+          "properties": { "unit": { "type": "string" }, "purpose": { "type": "string" }, "command": { "type": "string" },
+            "detail": { "type": "string" }, "evidence": { "type": "string" }, "verified": { "type": "boolean" } } } },
+        "layering_rules": { "type": "array", "items": { "type": "object", "required": ["rule"],
+          "properties": { "rule": { "type": "string" }, "enforced_by": { "type": "string" }, "violations": { "$ref": "#/$defs/strs" } } } }
+      }
+    },
+    "unit": {
+      "type": "object",
+      "required": ["id", "path"],
+      "properties": {
+        "id": { "type": "string" }, "name": { "type": "string" }, "path": { "type": "string" },
+        "kind": { "enum": ["service", "module", "library", "frontend", "job", "infra", "unknown"] },
+        "stack": { "$ref": "#/$defs/strs" }, "languages": { "type": "object" },
+        "responsibility": { "type": "string" }, "owns_tables": { "$ref": "#/$defs/strs" },
+        "owner_team": { "type": "string" }, "files": { "type": "integer" }, "loc": { "type": "integer" }, "test_files": { "type": "integer" },
+        "key_files": { "type": "array", "items": { "type": "object", "required": ["path"], "properties": { "path": { "type": "string" }, "why": { "type": "string" } } } },
+        "conventions": { "$ref": "#/$defs/strs", "description": "how code is written here: layering, naming, where transitions live" },
+        "churn": { "type": "integer" }
+      }
+    },
+    "domain": {
+      "type": "object",
+      "properties": {
+        "summary": { "type": "string" },
+        "actors": { "type": "array", "items": { "type": "object", "required": ["name"], "properties": { "name": { "type": "string" }, "description": { "type": "string" } } } },
+        "glossary": { "type": "array", "items": { "type": "object", "required": ["term", "definition"],
+          "properties": { "term": { "type": "string" }, "definition": { "type": "string" }, "synonyms": { "$ref": "#/$defs/strs" },
+            "code_names": { "$ref": "#/$defs/strs" }, "machines": { "$ref": "#/$defs/strs" }, "evidence": { "$ref": "#/$defs/evidence" } } } },
+        "capabilities": { "type": "array", "items": { "type": "object", "required": ["id", "name"],
+          "properties": { "id": { "type": "string", "pattern": "^CAP-[A-Za-z0-9\\-]+$" }, "name": { "type": "string" }, "description": { "type": "string" },
+            "actors": { "$ref": "#/$defs/strs" }, "units": { "$ref": "#/$defs/strs" }, "entrypoints": { "$ref": "#/$defs/strs" },
+            "machines": { "$ref": "#/$defs/strs" }, "business_rules": { "$ref": "#/$defs/strs" }, "files": { "$ref": "#/$defs/strs" },
+            "flow": { "$ref": "#/$defs/strs", "description": "numbered runtime steps (arc42 runtime view)" } } } },
+        "business_rules": { "type": "array", "items": { "type": "object", "required": ["id", "rule"],
+          "properties": { "id": { "type": "string", "pattern": "^BR-[A-Za-z0-9\\-]+$" }, "rule": { "type": "string" },
+            "kind": { "enum": ["validation", "calculation", "authorization", "policy", "limit", "timing", "workflow", "data"] },
+            "applies_to": { "$ref": "#/$defs/strs" }, "enforced_at": { "$ref": "#/$defs/locs" }, "tests": { "$ref": "#/$defs/strs" },
+            "configurable_by": { "type": "string" }, "confidence": { "enum": ["confirmed", "likely", "inferred"] } } } }
+      }
+    },
+    "machine": {
+      "type": "object",
+      "required": ["id", "name", "kind", "explicitness", "unit", "carriers", "states", "transitions", "files"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*(\\.[a-z0-9][a-z0-9-]*)+$" },
+        "name": { "type": "string" }, "summary": { "type": "string" },
+        "kind": { "enum": ["entity", "workflow", "job", "connection", "session", "ui", "saga", "distributed", "other"] },
+        "explicitness": { "enum": ["implicit", "partial", "explicit"] },
+        "unit": { "type": "string" }, "domain_terms": { "$ref": "#/$defs/strs" },
+        "capabilities": { "$ref": "#/$defs/strs" }, "business_rules": { "$ref": "#/$defs/strs" },
+        "carriers": { "type": "array", "minItems": 1, "items": { "type": "object", "required": ["name", "storage", "location"],
+          "properties": { "name": { "type": "string" }, "storage": { "enum": ["db", "memory", "cache", "queue", "client", "url", "file", "external"] },
+            "type": { "type": "string" }, "location": { "$ref": "#/$defs/loc" } } } },
+        "states": { "type": "array", "minItems": 1, "items": { "type": "object", "required": ["name", "encoding"],
+          "properties": { "name": { "type": "string" }, "encoding": { "type": "string" }, "initial": { "type": "boolean" }, "terminal": { "type": "boolean" },
+            "named_in_code": { "type": "boolean" }, "intended": { "type": "boolean" }, "description": { "type": "string" },
+            "max_dwell": { "type": "string", "description": "expected max time in state, e.g. 30m; drives stuck detectors" } } } },
+        "transitions": { "type": "array", "items": { "type": "object", "required": ["from", "to", "trigger", "writers"],
+          "properties": {
+            "id": { "type": "string" }, "from": { "type": "string" }, "to": { "type": "string" },
+            "trigger": { "type": "object", "required": ["type", "name"],
+              "properties": { "type": { "enum": ["api", "event", "job", "timer", "ui", "admin", "migration", "callback", "webhook", "internal", "manual"] },
+                "name": { "type": "string" }, "location": { "$ref": "#/$defs/loc" } } },
+            "guard": { "type": "string" },
+            "guard_enforcement": { "enum": ["none", "app_check", "conditional_update", "row_lock", "optimistic_version", "db_constraint", "library", "unknown"] },
+            "side_effects": { "$ref": "#/$defs/strs" }, "emits": { "$ref": "#/$defs/strs" },
+            "writers": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/loc" } },
+            "tests": { "$ref": "#/$defs/strs" } } } },
+        "readers": { "type": "array", "items": { "type": "object", "required": ["location", "kind"],
+          "properties": { "location": { "$ref": "#/$defs/loc" }, "kind": { "enum": ["branch", "query", "ui", "api_serialization", "consumer", "report", "authz", "other"] },
+            "states": { "$ref": "#/$defs/strs" }, "note": { "type": "string" } } } },
+        "parts": { "type": "array", "items": { "type": "object", "required": ["machine_id", "role"],
+          "properties": { "machine_id": { "type": "string" }, "role": { "enum": ["owner", "projection", "executor", "external"] }, "unit": { "type": "string" } } } },
+        "contracts": { "type": "array", "items": { "type": "object", "required": ["type", "name"],
+          "properties": { "type": { "enum": ["topic", "queue", "http", "grpc", "graphql", "webhook", "db_shared", "file"] }, "name": { "type": "string" },
+            "producers": { "$ref": "#/$defs/locs" }, "consumers": { "$ref": "#/$defs/locs" }, "schema": { "type": "string" }, "external": { "type": "boolean" } } } },
+        "invariants": { "$ref": "#/$defs/strs" },
+        "files": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "tables": { "$ref": "#/$defs/strs" }, "tests": { "$ref": "#/$defs/strs" }, "untested_transitions": { "$ref": "#/$defs/strs" },
+        "testing": { "type": "object", "properties": {
+          "frameworks": { "$ref": "#/$defs/strs" }, "commands": { "$ref": "#/$defs/strs" },
+          "fixtures": { "type": "array", "items": { "type": "object", "required": ["name"], "properties": {
+            "name": { "type": "string" }, "location": { "type": "string" }, "creates_state": { "type": "string" }, "usage": { "type": "string" } } } },
+          "state_setup": { "type": "array", "items": { "type": "object", "required": ["state", "recipe"], "properties": {
+            "state": { "type": "string" }, "recipe": { "type": "string" }, "location": { "type": "string" } } } },
+          "coverage": { "type": "array", "items": { "type": "object", "required": ["transition", "status"], "properties": {
+            "transition": { "type": "string" }, "status": { "enum": ["covered", "partial", "uncovered"] }, "tests": { "$ref": "#/$defs/strs" }, "note": { "type": "string" } } } },
+          "suggested_tests": { "type": "array", "items": { "$ref": "#/$defs/suggested_test" } } } },
+        "observability": { "type": "object", "properties": {
+          "logs": { "type": "array", "items": { "type": "object", "required": ["message"], "properties": {
+            "message": { "type": "string" }, "level": { "type": "string" }, "transition": { "type": "string" }, "location": { "type": "string" } } } },
+          "metrics": { "type": "array", "items": { "type": "object", "required": ["name"], "properties": {
+            "name": { "type": "string" }, "type": { "type": "string" }, "meaning": { "type": "string" }, "location": { "type": "string" } } } },
+          "spans": { "type": "array", "items": { "type": "object", "required": ["name"], "properties": { "name": { "type": "string" }, "location": { "type": "string" } } } },
+          "errors": { "type": "array", "items": { "type": "object", "required": ["name"], "properties": {
+            "name": { "type": "string" }, "meaning": { "type": "string" }, "location": { "type": "string" }, "http_status": { "type": "string" } } } },
+          "gaps": { "$ref": "#/$defs/strs" } } },
+        "debugging": { "type": "object", "properties": {
+          "symptoms": { "type": "array", "items": { "type": "object", "required": ["symptom"], "properties": {
+            "symptom": { "type": "string" }, "likely_causes": { "$ref": "#/$defs/strs" }, "checks": { "$ref": "#/$defs/strs" },
+            "findings": { "$ref": "#/$defs/strs" } } } },
+          "queries": { "type": "array", "items": { "type": "object", "required": ["purpose", "query"], "properties": {
+            "purpose": { "type": "string" }, "language": { "type": "string" }, "query": { "type": "string" }, "store": { "type": "string" } } } },
+          "stuck_detectors": { "type": "array", "items": { "type": "object", "required": ["state", "condition"], "properties": {
+            "state": { "type": "string" }, "condition": { "type": "string" }, "query": { "type": "string" } } } },
+          "repair": { "type": "array", "items": { "type": "object", "required": ["situation", "steps"], "properties": {
+            "situation": { "type": "string" }, "steps": { "$ref": "#/$defs/strs" }, "risk": { "type": "string" } } } } } },
+        "change_guide": { "type": "object", "properties": {
+          "extension_points": { "type": "array", "items": { "type": "object", "required": ["location", "description"], "properties": {
+            "location": { "type": "string" }, "description": { "type": "string" } } } },
+          "add_state_checklist": { "$ref": "#/$defs/strs" }, "add_transition_checklist": { "$ref": "#/$defs/strs" },
+          "feature_flags": { "type": "array", "items": { "type": "object", "required": ["name"], "properties": {
+            "name": { "type": "string" }, "location": { "type": "string" }, "effect": { "type": "string" } } } },
+          "config": { "type": "array", "items": { "type": "object", "required": ["key"], "properties": {
+            "key": { "type": "string" }, "location": { "type": "string" }, "effect": { "type": "string" } } } },
+          "pitfalls": { "$ref": "#/$defs/strs" } } },
+        "diagram_mermaid": { "type": "string" }, "finding_ids": { "$ref": "#/$defs/strs" },
+        "risk_score": { "type": "integer", "minimum": 0, "maximum": 100 }, "doc": { "type": "string" }
+      }
+    },
+    "suggested_test": {
+      "type": "object", "required": ["title", "given", "when", "then"],
+      "properties": { "id": { "type": "string" }, "title": { "type": "string" },
+        "type": { "enum": ["unit", "integration", "contract", "property", "e2e", "concurrency", "migration"] },
+        "transition": { "type": "string" }, "finding": { "type": "string" },
+        "given": { "type": "string" }, "when": { "type": "string" }, "then": { "type": "string" },
+        "file_hint": { "type": "string" }, "priority": { "enum": ["p0", "p1", "p2"] } }
+    },
+    "finding": {
+      "type": "object",
+      "required": ["id", "machine_id", "class", "title", "label", "impact", "sequence"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "pattern": "^SM-[0-9]{3,}$" }, "machine_id": { "type": "string" },
+        "class": { "enum": ["impossible_state", "stuck_state", "missing_transition", "illegal_transition", "check_then_act", "double_apply", "stale_result", "incomplete_reset", "retry_timer", "error_path", "stale_copy", "default_created_state", "orphan_transition", "drifted_copies", "authz_by_state"] },
+        "title": { "type": "string" }, "label": { "enum": ["confirmed", "likely", "smell"] }, "unverified_step": { "type": "string" },
+        "evidence_method": { "type": "array", "items": { "enum": ["static_trace", "test_read", "test_run", "integration_run", "production_evidence"] } },
+        "impact": { "enum": ["money", "data_integrity", "security", "user_visible", "ops_only", "cosmetic"] },
+        "reachability": { "enum": ["normal_use", "edge_case", "adversarial", "unknown"] }, "rank": { "type": "integer" },
+        "sequence": { "type": "array", "minItems": 1, "items": { "type": "object", "required": ["step", "location"],
+          "properties": { "step": { "type": "string" }, "location": { "$ref": "#/$defs/loc" } } } },
+        "consequence": { "type": "string" }, "expected": { "type": "string" }, "smallest_fix": { "type": "string" },
+        "regression_test": { "type": "string" }, "related_locations": { "$ref": "#/$defs/locs" }, "detect_in_prod": { "type": "string" }
+      }
+    },
+    "testing": {
+      "type": "object",
+      "properties": {
+        "strategy": { "type": "string" },
+        "frameworks": { "type": "array", "items": { "type": "object", "required": ["name"], "properties": {
+          "name": { "type": "string" }, "units": { "$ref": "#/$defs/strs" }, "kind": { "type": "string" }, "evidence": { "$ref": "#/$defs/evidence" } } } },
+        "commands": { "type": "array", "items": { "type": "object", "required": ["command"], "properties": {
+          "command": { "type": "string" }, "scope": { "type": "string" }, "purpose": { "type": "string" }, "evidence": { "type": "string" } } } },
+        "conventions": { "$ref": "#/$defs/strs", "description": "where tests live, naming, fixtures/factories, DB setup, mocking policy" },
+        "fixtures": { "type": "array", "items": { "type": "object", "required": ["name"], "properties": {
+          "name": { "type": "string" }, "location": { "type": "string" }, "unit": { "type": "string" }, "purpose": { "type": "string" } } } },
+        "test_map": { "type": "array", "items": { "type": "object", "required": ["test", "covers"], "properties": {
+          "test": { "type": "string" }, "covers": { "$ref": "#/$defs/strs" } } } },
+        "coverage_summary": { "type": "object" },
+        "gaps": { "$ref": "#/$defs/strs" },
+        "flaky_or_slow": { "$ref": "#/$defs/strs" }
+      }
+    },
+    "operations": {
+      "type": "object",
+      "properties": {
+        "observability": { "type": "object", "properties": {
+          "logging": { "type": "string" }, "metrics": { "type": "string" }, "tracing": { "type": "string" }, "dashboards": { "$ref": "#/$defs/strs" },
+          "metric_names": { "type": "array", "items": { "type": "object" } }, "span_names": { "type": "array", "items": { "type": "object" } },
+          "error_catalog": { "type": "array", "items": { "type": "object" } } } },
+        "runbooks": { "type": "array", "items": { "type": "object", "required": ["title", "steps"], "properties": {
+          "title": { "type": "string" }, "symptom": { "type": "string" }, "steps": { "$ref": "#/$defs/strs" }, "machines": { "$ref": "#/$defs/strs" }, "evidence": { "$ref": "#/$defs/evidence" } } } },
+        "config": { "type": "array", "items": { "type": "object", "required": ["name"], "properties": {
+          "name": { "type": "string" }, "locs": { "$ref": "#/$defs/strs" }, "effect": { "type": "string" }, "secret": { "type": "boolean" } } } },
+        "feature_flags": { "type": "array", "items": { "type": "object", "required": ["name"], "properties": {
+          "name": { "type": "string" }, "locs": { "$ref": "#/$defs/strs" }, "effect": { "type": "string" } } } },
+        "scheduled_jobs": { "type": "array", "items": { "type": "object" } }
+      }
+    },
+    "change_guide_global": {
+      "type": "object",
+      "properties": {
+        "how_to_add_feature": { "$ref": "#/$defs/strs" },
+        "definition_of_done": { "$ref": "#/$defs/strs" },
+        "pitfalls": { "$ref": "#/$defs/strs" },
+        "review_checklist": { "$ref": "#/$defs/strs" },
+        "patterns": { "type": "array", "items": { "type": "object", "required": ["name", "description"], "properties": {
+          "name": { "type": "string" }, "description": { "type": "string" }, "example": { "type": "string" } } } }
+      }
+    },
+    "insights": {
+      "type": "object",
+      "properties": {
+        "start_here": { "type": "array", "items": { "type": "object", "required": ["path"], "properties": { "path": { "type": "string" }, "why": { "type": "string" } } } },
+        "hotspots": { "type": "array", "items": { "type": "object", "required": ["file"], "properties": {
+          "file": { "type": "string" }, "churn": { "type": "integer" }, "signals": { "type": "integer" }, "importance": { "type": "number" }, "why": { "type": "string" } } } },
+        "co_change": { "type": "array", "items": { "type": "object" } },
+        "module_cycles": { "type": "array", "items": { "$ref": "#/$defs/strs" } },
+        "risks": { "type": "array", "items": { "type": "object", "required": ["title"], "properties": {
+          "id": { "type": "string" }, "title": { "type": "string" }, "severity": { "enum": ["high", "medium", "low"] },
+          "evidence": { "$ref": "#/$defs/evidence" }, "recommendation": { "type": "string" } } } },
+        "tech_debt": { "type": "array", "items": { "type": "object", "required": ["title"], "properties": {
+          "title": { "type": "string" }, "area": { "type": "string" }, "evidence": { "$ref": "#/$defs/evidence" }, "effort": { "type": "string" }, "impact": { "type": "string" } } } },
+        "recommendations": { "type": "array", "items": { "type": "object", "required": ["title"], "properties": {
+          "title": { "type": "string" }, "rationale": { "type": "string" }, "priority": { "type": "string" }, "refs": { "$ref": "#/$defs/strs" } } } },
+        "open_questions": { "type": "array", "items": { "type": "object", "required": ["question"], "properties": {
+          "question": { "type": "string" }, "context": { "type": "string" }, "ask": { "type": "string" } } } },
+        "decomposition": { "type": "object", "properties": {
+          "tiers": { "type": "array", "items": { "$ref": "#/$defs/strs" } },
+          "candidate_boundaries": { "type": "array", "items": { "type": "object" } } } }
+      }
+    }
+  }
+}

@@ -1,0 +1,391 @@
+{
+  "schema_version": "2.0",
+  "meta": {
+    "title": "Shop platform (sample)",
+    "repos": [{ "name": "shop", "commit": "0000000000000000000000000000000000000000", "branch": "main" }],
+    "generated_at": "2026-12-01T00:00:00Z",
+    "mode": "full",
+    "scope": ["services/orders", "services/payments", "workers/notify", "web"],
+    "generator": { "skill": "system-context-map", "version": "2.0.0" },
+    "notes": ["Payments and refunds are the highest-risk flows; prioritise them."],
+    "coverage": { "slices_total": 4, "slices_done": 4, "candidates_total": 14, "candidates_traced": 11, "findings_dropped_in_verification": 3,
+      "enriched": ["architecture", "domain", "machines", "testing", "operations", "insights"],
+      "not_covered": ["analytics-svc consumes order.paid but is outside the analysed repos"] },
+    "history": [{ "at": "2026-12-01T00:00:00Z", "commit": "0000000", "mode": "full", "changed_machines": [] }]
+  },
+  "architecture": {
+    "summary": "An online shop split into three backend services and a React web app. orders-svc owns the order lifecycle; payments-svc wraps Stripe and publishes payment events on Kafka; notify-worker sends e-mails from Celery tasks. Services talk through Kafka topics and one synchronous HTTP call (orders -> payments authorize).",
+    "style": "microservices, event-driven (Kafka), database-per-service",
+    "quality_goals": ["Never charge a customer for a cancelled order", "Checkout p95 < 800 ms", "No lost order events"],
+    "constraints": ["PCI: card data never leaves Stripe", "Java 21 / Spring Boot 3 for orders-svc"],
+    "tech_stack": [
+      { "category": "web", "technology": "spring-boot-starter-web", "units": ["orders-svc"], "evidence": ["services/orders/pom.xml"] },
+      { "category": "data", "technology": "spring-boot-starter-data-jpa", "units": ["orders-svc"], "evidence": ["services/orders/pom.xml"] },
+      { "category": "messaging", "technology": "spring-kafka", "units": ["orders-svc"], "evidence": ["services/orders/pom.xml"] },
+      { "category": "web", "technology": "express", "units": ["payments-svc"], "evidence": ["services/payments/package.json"] },
+      { "category": "messaging", "technology": "kafkajs", "units": ["payments-svc"], "evidence": ["services/payments/package.json"] },
+      { "category": "integrations", "technology": "stripe", "units": ["payments-svc"], "evidence": ["services/payments/package.json"] },
+      { "category": "messaging", "technology": "celery", "units": ["notify-worker"], "evidence": ["workers/notify/pyproject.toml"] },
+      { "category": "testing", "technology": "junit", "units": ["orders-svc"], "evidence": ["services/orders/pom.xml"] },
+      { "category": "testing", "technology": "testcontainers", "units": ["orders-svc"], "evidence": ["services/orders/pom.xml"] },
+      { "category": "testing", "technology": "jest", "units": ["payments-svc"], "evidence": ["services/payments/package.json"] },
+      { "category": "observability", "technology": "micrometer", "units": ["orders-svc"], "evidence": ["services/orders/pom.xml"] },
+      { "category": "observability", "technology": "opentelemetry", "units": ["orders-svc", "payments-svc"], "evidence": ["services/orders/pom.xml", "services/payments/package.json"] }
+    ],
+    "units": [
+      { "id": "orders-svc", "name": "Orders service", "path": "services/orders", "kind": "service", "stack": ["Java 21", "Spring Boot 3", "JPA", "spring-kafka"],
+        "languages": { "Java": 18400 }, "responsibility": "Owns carts, orders and the order lifecycle; orchestrates checkout.", "owns_tables": ["orders", "order_items"],
+        "files": 212, "loc": 18400, "test_files": 64, "churn": 143,
+        "key_files": [{ "path": "services/orders/src/main/java/shop/orders/OrderService.java", "why": "intended single transition point for orders.status" },
+                      { "path": "services/orders/src/main/java/shop/orders/PaymentListener.java", "why": "applies payment events to orders" }],
+        "conventions": ["Controllers -> *Service -> *Repository; no repository calls from controllers",
+                        "Status changes should go through OrderService.transition(id, from, to) (two writers still bypass it)",
+                        "Integration tests use Testcontainers Postgres + Kafka (OrdersIT base class)"] },
+      { "id": "payments-svc", "name": "Payments service", "path": "services/payments", "kind": "service", "stack": ["Node 20", "TypeScript", "Express", "kafkajs", "Stripe"],
+        "languages": { "TypeScript": 7300 }, "responsibility": "Authorizes and captures card payments through Stripe; publishes payment.* events.", "owns_tables": ["payments"],
+        "files": 96, "loc": 7300, "test_files": 31, "churn": 77,
+        "key_files": [{ "path": "services/payments/src/capture.ts", "why": "capture worker; emits payment.captured" }],
+        "conventions": ["All Stripe calls go through src/stripeClient.ts with an idempotency key", "State changes use conditional UPDATE ... WHERE state = $from"] },
+      { "id": "notify-worker", "name": "Notification worker", "path": "workers/notify", "kind": "job", "stack": ["Python 3.12", "Celery", "SendGrid"],
+        "languages": { "Python": 2100 }, "responsibility": "Sends transactional e-mails for order events with retries.", "owns_tables": ["email_jobs"],
+        "files": 28, "loc": 2100, "test_files": 9, "churn": 21, "conventions": ["One Celery task per e-mail type; tasks must be idempotent on email_jobs.id"] },
+      { "id": "web", "name": "Web storefront", "path": "web", "kind": "frontend", "stack": ["React 18", "TypeScript", "React Query"],
+        "languages": { "TypeScript": 9800 }, "responsibility": "Storefront and checkout UI.", "files": 180, "loc": 9800, "test_files": 40, "churn": 160 }
+    ],
+    "modules": [
+      { "id": "orders-svc::orders", "unit": "orders-svc", "name": "orders", "responsibility": "order aggregate, controllers, listeners", "files": 120, "loc": 11000, "test_files": 40 },
+      { "id": "orders-svc::cart", "unit": "orders-svc", "name": "cart", "responsibility": "cart and pricing", "files": 60, "loc": 5200, "test_files": 18 },
+      { "id": "payments-svc::src", "unit": "payments-svc", "name": "src", "files": 70, "loc": 6100, "test_files": 25 }
+    ],
+    "dependencies": [
+      { "from": "orders-svc", "to": "payments-svc", "type": "http", "detail": "POST /payments/authorize", "evidence": ["services/orders/src/main/java/shop/orders/PaymentsClient.java:22"] },
+      { "from": "payments-svc", "to": "orders-svc", "type": "event", "detail": "payment.captured", "evidence": ["services/payments/src/capture.ts:52"] },
+      { "from": "orders-svc", "to": "notify-worker", "type": "event", "detail": "order.paid / order.cancelled", "evidence": ["services/orders/src/main/java/shop/orders/OrderEvents.java:18"] },
+      { "from": "web", "to": "orders-svc", "type": "http", "detail": "REST /orders, /cart", "evidence": ["web/src/api/orders.ts:5"] }
+    ],
+    "external_systems": [
+      { "id": "ext-stripe", "name": "Stripe", "type": "payment provider", "used_by": ["payments-svc"], "purpose": "card authorization, capture, refunds", "evidence": ["services/payments/src/stripeClient.ts:3"] },
+      { "id": "ext-sendgrid", "name": "SendGrid", "type": "email", "used_by": ["notify-worker"], "purpose": "transactional e-mail", "evidence": ["workers/notify/mailer.py:4"] }
+    ],
+    "datastores": [
+      { "id": "orders-db", "type": "relational", "technology": "PostgreSQL 15", "used_by": ["orders-svc"], "tables": [
+        { "name": "orders", "owner_unit": "orders-svc", "written_by": ["orders-svc"], "read_by": ["orders-svc"], "machines": ["orders.order"], "description": "one row per order; status + paid_at encode the lifecycle", "evidence": ["services/orders/db/V3__orders.sql:1"] },
+        { "name": "order_items", "owner_unit": "orders-svc", "written_by": ["orders-svc"], "evidence": ["services/orders/db/V3__orders.sql:20"] } ] },
+      { "id": "payments-db", "type": "relational", "technology": "PostgreSQL 15", "used_by": ["payments-svc"], "tables": [
+        { "name": "payments", "owner_unit": "payments-svc", "written_by": ["payments-svc"], "machines": ["payments.payment"], "evidence": ["services/payments/migrations/001_payments.sql:1"] } ] },
+      { "id": "notify-db", "type": "relational", "technology": "PostgreSQL 15", "used_by": ["notify-worker"], "tables": [
+        { "name": "email_jobs", "owner_unit": "notify-worker", "machines": ["notify.email-job"], "evidence": ["workers/notify/models.py:9"] } ] }
+    ],
+    "messaging": [
+      { "name": "payment.captured", "type": "topic", "broker": "Kafka", "producers": ["services/payments/src/capture.ts:52"], "consumers": ["services/orders/src/main/java/shop/orders/PaymentListener.java:24"], "delivery": "at-least-once", "machines": [] },
+      { "name": "order.paid", "type": "topic", "broker": "Kafka", "producers": ["services/orders/src/main/java/shop/orders/OrderEvents.java:18"], "consumers": ["workers/notify/tasks.py:12"], "delivery": "at-least-once", "machines": [] },
+      { "name": "order.cancelled", "type": "topic", "broker": "Kafka", "producers": ["services/orders/src/main/java/shop/orders/OrderEvents.java:24"], "consumers": [], "delivery": "at-least-once", "orphan": "no_consumer_in_scope" }
+    ],
+    "entrypoints": [
+      { "id": "EP-0001", "unit": "orders-svc", "type": "http", "method": "POST", "name": "/orders", "handler": "OrderController.create", "loc": "services/orders/src/main/java/shop/orders/OrderController.java:41", "auth": "customer JWT", "capabilities": ["CAP-checkout"] },
+      { "id": "EP-0002", "unit": "orders-svc", "type": "http", "method": "POST", "name": "/orders/{id}/cancel", "handler": "OrderController.cancel", "loc": "services/orders/src/main/java/shop/orders/OrderController.java:88", "auth": "customer JWT", "capabilities": ["CAP-cancel-order"] },
+      { "id": "EP-0003", "unit": "orders-svc", "type": "consumer", "method": "CONSUME", "name": "payment.captured", "handler": "PaymentListener.onCaptured", "loc": "services/orders/src/main/java/shop/orders/PaymentListener.java:24" },
+      { "id": "EP-0004", "unit": "payments-svc", "type": "http", "method": "POST", "name": "/payments/authorize", "handler": "authorize", "loc": "services/payments/src/routes.ts:14", "auth": "service token" },
+      { "id": "EP-0005", "unit": "payments-svc", "type": "job", "method": "SCHEDULE", "name": "capture-worker every 30s", "handler": "runCapture", "loc": "services/payments/src/capture.ts:30" },
+      { "id": "EP-0006", "unit": "payments-svc", "type": "webhook", "method": "POST", "name": "/webhooks/stripe", "handler": "stripeWebhook", "loc": "services/payments/src/webhooks.ts:11" },
+      { "id": "EP-0007", "unit": "notify-worker", "type": "consumer", "method": "CONSUME", "name": "order.paid", "handler": "send_order_paid_email", "loc": "workers/notify/tasks.py:12" }
+    ],
+    "crosscutting": [
+      { "concern": "authentication", "approach": "JWT validated at the API gateway; services trust X-Customer-Id", "evidence": ["services/orders/src/main/java/shop/config/SecurityConfig.java:15"] },
+      { "concern": "idempotency", "approach": "Stripe calls carry idempotency keys; Kafka consumers are NOT uniformly idempotent", "evidence": ["services/payments/src/stripeClient.ts:20"] },
+      { "concern": "observability", "approach": "Micrometer + OpenTelemetry traces exported to the collector; JSON logs", "evidence": ["services/orders/src/main/resources/application.yml:40"] },
+      { "concern": "configuration", "approach": "Spring profiles + env vars; feature flags via Unleash", "evidence": ["services/orders/src/main/resources/application.yml:1"] }
+    ],
+    "decisions": [
+      { "id": "ADR-001", "title": "Database per service", "status": "accepted", "inferred": true, "context": "Separate Postgres schemas per service in docker-compose and Helm values.",
+        "decision": "Each service owns its tables; cross-service state travels through Kafka events.", "consequences": "Order and payment state can drift; needs idempotent consumers and reconciliation.", "evidence": ["deploy/helm/values.yaml:12"] },
+      { "id": "ADR-002", "title": "Authorize synchronously, capture asynchronously", "status": "accepted", "inferred": true, "context": "Checkout latency.",
+        "decision": "orders-svc calls /payments/authorize during checkout; capture happens in a 30s worker.", "consequences": "A cancel can race the capture worker (see SM-001).", "evidence": ["services/payments/src/capture.ts:30"] }
+    ],
+    "deployment": [
+      { "unit": "orders-svc", "runtime": "Kubernetes Deployment x3", "infra": "Helm chart deploy/helm/orders", "replicas": "3", "evidence": ["deploy/helm/orders/values.yaml:5"] },
+      { "unit": "payments-svc", "runtime": "Kubernetes Deployment x2 (+ capture worker in-process)", "infra": "Helm", "replicas": "2", "evidence": ["deploy/helm/payments/values.yaml:5"] },
+      { "unit": "notify-worker", "runtime": "Kubernetes Deployment (celery worker)", "infra": "Helm", "evidence": ["deploy/helm/notify/values.yaml:3"] }
+    ],
+    "commands": [
+      { "unit": "orders-svc", "purpose": "test", "command": "./mvnw -pl services/orders verify", "detail": "unit + Testcontainers IT", "evidence": "services/orders/pom.xml", "verified": true },
+      { "unit": "payments-svc", "purpose": "test", "command": "npm --prefix services/payments test", "evidence": "services/payments/package.json", "verified": true },
+      { "unit": "notify-worker", "purpose": "test", "command": "pytest workers/notify", "evidence": "workers/notify/pyproject.toml" },
+      { "unit": "web", "purpose": "e2e", "command": "npm --prefix web run e2e", "evidence": "web/package.json" },
+      { "unit": "ci", "purpose": "lint", "command": "make lint", "evidence": "Makefile" }
+    ],
+    "layering_rules": [
+      { "rule": "orders-svc controllers must not call repositories directly", "enforced_by": "ArchUnit test LayeringTest", "violations": [] },
+      { "rule": "Only payments-svc may call Stripe", "enforced_by": "convention", "violations": [] }
+    ]
+  },
+  "domain": {
+    "summary": "Customers build a cart, check out (authorize card), and the order becomes paid when the payment is captured. Customers may cancel until the order ships.",
+    "actors": [{ "name": "Customer" }, { "name": "Support agent" }, { "name": "Stripe" }],
+    "glossary": [
+      { "term": "Authorization", "definition": "A hold on the customer's card for the order total; not yet money moved.", "synonyms": ["auth", "hold"], "code_names": ["PaymentState.AUTHORIZED"], "machines": ["payments.payment"] },
+      { "term": "Capture", "definition": "Moving the authorized money; happens asynchronously in the capture worker.", "synonyms": ["charge", "settle"], "code_names": ["capture.ts", "payment.captured"], "machines": ["payments.payment", "orders.order"] },
+      { "term": "Cancellation", "definition": "Customer withdraws a pending order before capture.", "synonyms": ["cancel", "void"], "code_names": ["OrderStatus.CANCELLED"], "machines": ["orders.order"] },
+      { "term": "Refund", "definition": "Returning captured money; required when a cancelled order was captured.", "synonyms": ["chargeback", "reimbursement"], "code_names": ["refund.requested"], "machines": ["orders.order", "payments.payment"] }
+    ],
+    "capabilities": [
+      { "id": "CAP-checkout", "name": "Checkout", "description": "Turn a cart into an order and authorize payment.", "actors": ["Customer"], "units": ["web", "orders-svc", "payments-svc"],
+        "entrypoints": ["EP-0001", "EP-0004"], "machines": ["orders.order", "payments.payment", "shop.checkout"], "business_rules": ["BR-001", "BR-002"],
+        "files": ["services/orders/src/main/java/shop/orders/OrderController.java", "services/orders/src/main/java/shop/orders/OrderService.java"],
+        "flow": ["web POST /orders", "orders-svc creates order (pending)", "orders-svc calls payments /authorize", "capture worker captures", "payment.captured -> order paid", "order.paid -> confirmation e-mail"] },
+      { "id": "CAP-cancel-order", "name": "Cancel order", "description": "Customer cancels a pending order.", "actors": ["Customer", "Support agent"], "units": ["orders-svc"],
+        "entrypoints": ["EP-0002"], "machines": ["orders.order"], "business_rules": ["BR-003"], "files": ["services/orders/src/main/java/shop/orders/OrderController.java"],
+        "flow": ["POST /orders/{id}/cancel", "check status == pending", "status = cancelled", "emit order.cancelled"] },
+      { "id": "CAP-order-emails", "name": "Order e-mails", "description": "Confirmation and cancellation e-mails.", "actors": ["Customer"], "units": ["notify-worker"],
+        "entrypoints": ["EP-0007"], "machines": ["notify.email-job"], "business_rules": ["BR-004"], "files": ["workers/notify/tasks.py"] }
+    ],
+    "business_rules": [
+      { "id": "BR-001", "rule": "Order total must be > 0 and <= 10,000 EUR", "kind": "validation", "applies_to": ["orders.order"], "enforced_at": ["services/orders/src/main/java/shop/orders/OrderService.java:57"], "tests": ["OrderServiceTest#rejectsZeroTotal"], "configurable_by": "orders.max-total", "confidence": "confirmed" },
+      { "id": "BR-002", "rule": "Authorization expires after 7 days; uncaptured authorizations are voided", "kind": "timing", "applies_to": ["payments.payment"], "enforced_at": ["services/payments/src/expire.ts:10"], "confidence": "likely" },
+      { "id": "BR-003", "rule": "Only pending orders can be cancelled by the customer", "kind": "workflow", "applies_to": ["orders.order"], "enforced_at": ["services/orders/src/main/java/shop/orders/OrderController.java:90"], "tests": [], "confidence": "confirmed" },
+      { "id": "BR-004", "rule": "Max 5 delivery attempts per e-mail, exponential backoff starting at 30s", "kind": "limit", "applies_to": ["notify.email-job"], "enforced_at": ["workers/notify/tasks.py:8"], "configurable_by": "EMAIL_MAX_RETRIES", "confidence": "confirmed" }
+    ]
+  },
+  "machines": [
+    {
+      "id": "orders.order", "name": "Order lifecycle", "kind": "entity", "explicitness": "partial", "unit": "orders-svc",
+      "summary": "An order is created pending, becomes paid when payment.captured arrives, and can be cancelled while pending. Two writers bypass OrderService.transition, and the payment listener does not check the current status.",
+      "domain_terms": ["checkout", "purchase", "refund", "cancellation", "order status"], "capabilities": ["CAP-checkout", "CAP-cancel-order"], "business_rules": ["BR-001", "BR-003"],
+      "carriers": [
+        { "name": "orders.status", "storage": "db", "type": "varchar(16)", "location": "services/orders/db/V3__orders.sql:7" },
+        { "name": "orders.paid_at", "storage": "db", "type": "timestamptz", "location": "services/orders/db/V3__orders.sql:9" }
+      ],
+      "states": [
+        { "name": "pending", "encoding": "status='pending' AND paid_at IS NULL", "initial": true, "max_dwell": "7d (authorization expiry)" },
+        { "name": "paid", "encoding": "status='paid' AND paid_at IS NOT NULL" },
+        { "name": "shipped", "encoding": "status='shipped'", "terminal": true },
+        { "name": "cancelled", "encoding": "status='cancelled' AND paid_at IS NULL", "terminal": true },
+        { "name": "cancelled_but_paid", "encoding": "status='cancelled' AND paid_at IS NOT NULL", "named_in_code": false, "intended": false, "description": "customer charged for a cancelled order" }
+      ],
+      "transitions": [
+        { "from": "pending", "to": "paid", "trigger": { "type": "event", "name": "payment.captured", "location": "services/orders/src/main/java/shop/orders/PaymentListener.java:24" },
+          "guard": "none", "guard_enforcement": "none", "side_effects": ["set paid_at"], "emits": ["order.paid"],
+          "writers": ["services/orders/src/main/java/shop/orders/PaymentListener.java:31"], "tests": ["PaymentListenerTest#marksOrderPaid"] },
+        { "from": "pending", "to": "cancelled", "trigger": { "type": "api", "name": "POST /orders/{id}/cancel" }, "guard": "status=='pending' (read then write)", "guard_enforcement": "app_check",
+          "emits": ["order.cancelled"], "writers": ["services/orders/src/main/java/shop/orders/OrderController.java:88"] },
+        { "from": "paid", "to": "shipped", "trigger": { "type": "admin", "name": "warehouse shipment confirmation" }, "guard": "status=='paid'", "guard_enforcement": "conditional_update",
+          "writers": ["services/orders/src/main/java/shop/orders/OrderService.java:112"], "tests": ["OrderServiceTest#ships"] },
+        { "from": "cancelled", "to": "cancelled_but_paid", "trigger": { "type": "event", "name": "payment.captured" }, "guard": "none", "guard_enforcement": "none",
+          "writers": ["services/orders/src/main/java/shop/orders/PaymentListener.java:33"] }
+      ],
+      "readers": [
+        { "location": "services/orders/src/main/java/shop/orders/OrderDto.java:30", "kind": "api_serialization", "states": ["*"], "note": "status exposed to web" },
+        { "location": "web/src/pages/OrderPage.tsx:44", "kind": "ui", "states": ["pending", "paid", "shipped", "cancelled"], "note": "switch without default" },
+        { "location": "services/orders/src/main/java/shop/orders/ShippingJob.java:20", "kind": "query", "states": ["paid"] }
+      ],
+      "contracts": [
+        { "type": "topic", "name": "payment.captured", "producers": ["services/payments/src/capture.ts:52"], "consumers": ["services/orders/src/main/java/shop/orders/PaymentListener.java:24"] },
+        { "type": "topic", "name": "order.paid", "producers": ["services/orders/src/main/java/shop/orders/OrderEvents.java:18"], "consumers": ["workers/notify/tasks.py:12"] },
+        { "type": "topic", "name": "order.cancelled", "producers": ["services/orders/src/main/java/shop/orders/OrderEvents.java:24"], "consumers": [] }
+      ],
+      "invariants": [
+        "Only OrderService.transition() may write orders.status (PaymentListener and OrderController still bypass it).",
+        "A cancelled order must never be marked paid; a late payment.captured on a cancelled order must request a refund.",
+        "paid_at IS NOT NULL iff status in ('paid','shipped')."
+      ],
+      "files": ["services/orders/src/main/java/shop/orders/PaymentListener.java", "services/orders/src/main/java/shop/orders/OrderController.java", "services/orders/src/main/java/shop/orders/OrderService.java"],
+      "tables": ["orders"], "tests": ["PaymentListenerTest", "OrderServiceTest"],
+      "testing": {
+        "frameworks": ["junit5", "testcontainers"], "commands": ["./mvnw -pl services/orders test -Dtest='Order*Test,PaymentListener*Test'"],
+        "fixtures": [{ "name": "OrderFixtures.pendingOrder()", "location": "services/orders/src/test/java/shop/orders/OrderFixtures.java:15", "creates_state": "pending" },
+                     { "name": "OrderFixtures.paidOrder()", "location": "services/orders/src/test/java/shop/orders/OrderFixtures.java:28", "creates_state": "paid" }],
+        "state_setup": [
+          { "state": "pending", "recipe": "OrderFixtures.pendingOrder() then orderRepository.save()", "location": "services/orders/src/test/java/shop/orders/OrderFixtures.java:15" },
+          { "state": "cancelled", "recipe": "pendingOrder() then POST /orders/{id}/cancel through MockMvc" },
+          { "state": "cancelled_but_paid", "recipe": "cancelled order, then publish payment.captured with the same order_id through the embedded Kafka test broker" }
+        ],
+        "coverage": [
+          { "transition": "pending->paid", "status": "covered", "tests": ["PaymentListenerTest#marksOrderPaid"] },
+          { "transition": "pending->cancelled", "status": "uncovered", "note": "controller test only checks 200" },
+          { "transition": "paid->shipped", "status": "covered", "tests": ["OrderServiceTest#ships"] },
+          { "transition": "cancelled->cancelled_but_paid", "status": "uncovered" }
+        ],
+        "suggested_tests": [
+          { "id": "T-orders-1", "title": "Late payment.captured on a cancelled order requests a refund and keeps the order cancelled", "type": "integration", "finding": "SM-001", "priority": "p0",
+            "given": "an order in state cancelled", "when": "payment.captured for that order is consumed", "then": "status stays cancelled, paid_at is null, refund.requested is emitted", "file_hint": "services/orders/src/test/java/shop/orders/PaymentListenerIT.java" },
+          { "id": "T-orders-2", "title": "Concurrent cancel and capture: exactly one wins", "type": "concurrency", "finding": "SM-002", "priority": "p1",
+            "given": "a pending order", "when": "cancel request and payment.captured are processed concurrently", "then": "the final state is either paid or cancelled+refund, never cancelled_but_paid" }
+        ]
+      },
+      "observability": {
+        "logs": [
+          { "message": "Order {} marked paid", "level": "info", "transition": "pending->paid", "location": "services/orders/src/main/java/shop/orders/PaymentListener.java:34" },
+          { "message": "Order {} cancelled by customer {}", "level": "info", "transition": "pending->cancelled", "location": "services/orders/src/main/java/shop/orders/OrderController.java:93" }
+        ],
+        "metrics": [{ "name": "orders_status_transitions_total", "type": "counter", "meaning": "tagged from,to", "location": "services/orders/src/main/java/shop/orders/OrderService.java:120" }],
+        "spans": [{ "name": "PaymentListener.onCaptured", "location": "services/orders/src/main/java/shop/orders/PaymentListener.java:24" }],
+        "errors": [{ "name": "IllegalOrderTransitionException", "meaning": "transition() rejected from->to", "location": "services/orders/src/main/java/shop/orders/OrderService.java:130", "http_status": "409" }],
+        "gaps": ["No log or metric when PaymentListener receives a capture for a non-pending order"]
+      },
+      "debugging": {
+        "symptoms": [
+          { "symptom": "Customer charged for a cancelled order", "likely_causes": ["late payment.captured after cancel (SM-001)", "cancel/capture race (SM-002)"],
+            "checks": ["query cancelled orders with paid_at set", "check payments.state for the order", "look for 'marked paid' log after the cancel log"], "findings": ["SM-001", "SM-002"] },
+          { "symptom": "Order stuck in pending", "likely_causes": ["capture worker not running", "payment.captured not delivered / consumer lag", "authorization expired (BR-002)"],
+            "checks": ["consumer lag for payment.captured", "payments row state for the order", "capture worker logs"] }
+        ],
+        "queries": [
+          { "purpose": "orders charged after cancellation", "language": "sql", "store": "orders-db", "query": "SELECT id, status, paid_at, updated_at FROM orders WHERE status = 'cancelled' AND paid_at IS NOT NULL ORDER BY updated_at DESC LIMIT 100;" },
+          { "purpose": "trace one order across services", "language": "logql", "store": "Loki", "query": "{app=~\"orders-svc|payments-svc\"} |= \"<order_id>\"" }
+        ],
+        "stuck_detectors": [{ "state": "pending", "condition": "pending for more than 1h", "query": "SELECT id, created_at FROM orders WHERE status = 'pending' AND created_at < now() - interval '1 hour';" }],
+        "repair": [{ "situation": "cancelled_but_paid rows exist", "steps": ["confirm the payments row is captured", "issue a refund through payments-svc POST /payments/{id}/refund (never through the Stripe dashboard)", "set paid_at = NULL through OrderService.repairCancelledPaid(id)"], "risk": "a double refund if repeated; check refunds first" }]
+      },
+      "change_guide": {
+        "extension_points": [{ "location": "services/orders/src/main/java/shop/orders/OrderService.java:100", "description": "transition(id, from, to): add new legal transitions to ALLOWED map" },
+                             { "location": "services/orders/src/main/java/shop/orders/OrderStatus.java:5", "description": "enum of states" }],
+        "add_state_checklist": ["Add to OrderStatus enum and to the CHECK constraint (new Flyway migration)", "Add transitions to OrderService.ALLOWED", "Update OrderDto + web/src/pages/OrderPage.tsx switch",
+                                "Update ShippingJob query if the state is shippable", "Emit an event if other services must react; update notify-worker consumers", "Add a state_setup recipe + coverage tests"],
+        "add_transition_checklist": ["Route through OrderService.transition (conditional UPDATE ... WHERE status = from)", "Add a metric tag + log line", "Add a test from every source state, including the illegal ones"],
+        "feature_flags": [{ "name": "orders.auto-refund-late-capture", "location": "services/orders/src/main/resources/application.yml:55", "effect": "when on, PaymentListener requests a refund instead of marking paid" }],
+        "config": [{ "key": "orders.max-total", "location": "services/orders/src/main/resources/application.yml:12", "effect": "BR-001 upper bound" }],
+        "pitfalls": ["Do not write orders.status from listeners directly", "payment.captured is delivered at-least-once: handlers must be idempotent"]
+      },
+      "finding_ids": ["SM-001", "SM-002"]
+    },
+    {
+      "id": "payments.payment", "name": "Payment", "kind": "entity", "explicitness": "explicit", "unit": "payments-svc",
+      "summary": "A Stripe-backed payment: authorized at checkout, captured by a 30s worker, voided on expiry, refunded on request.",
+      "domain_terms": ["charge", "capture", "authorization", "refund", "stripe"], "capabilities": ["CAP-checkout"], "business_rules": ["BR-002"],
+      "carriers": [{ "name": "payments.state", "storage": "db", "type": "payment_state enum", "location": "services/payments/migrations/001_payments.sql:6" }],
+      "states": [
+        { "name": "authorized", "encoding": "state='authorized'", "initial": true, "max_dwell": "7d" },
+        { "name": "captured", "encoding": "state='captured'" },
+        { "name": "voided", "encoding": "state='voided'", "terminal": true },
+        { "name": "refunded", "encoding": "state='refunded'", "terminal": true }
+      ],
+      "transitions": [
+        { "from": "authorized", "to": "captured", "trigger": { "type": "job", "name": "capture-worker" }, "guard": "state='authorized'", "guard_enforcement": "conditional_update",
+          "emits": ["payment.captured"], "writers": ["services/payments/src/capture.ts:48"], "tests": ["capture.test.ts"] },
+        { "from": "authorized", "to": "voided", "trigger": { "type": "job", "name": "expire-authorizations" }, "guard": "authorized_at < now()-7d", "guard_enforcement": "conditional_update",
+          "writers": ["services/payments/src/expire.ts:22"] },
+        { "from": "captured", "to": "refunded", "trigger": { "type": "api", "name": "POST /payments/{id}/refund" }, "guard": "state='captured'", "guard_enforcement": "conditional_update",
+          "emits": ["payment.refunded"], "writers": ["services/payments/src/refund.ts:31"], "tests": ["refund.test.ts"] }
+      ],
+      "readers": [{ "location": "services/payments/src/webhooks.ts:40", "kind": "branch", "states": ["captured", "refunded"] }],
+      "contracts": [{ "type": "topic", "name": "payment.captured", "producers": ["services/payments/src/capture.ts:52"], "consumers": ["services/orders/src/main/java/shop/orders/PaymentListener.java:24"] }],
+      "invariants": ["All state writes are conditional UPDATE ... WHERE state = $from", "Every Stripe call carries an idempotency key derived from payment id + action"],
+      "files": ["services/payments/src/capture.ts", "services/payments/src/expire.ts", "services/payments/src/refund.ts"], "tables": ["payments"], "tests": ["capture.test.ts", "refund.test.ts"],
+      "testing": { "frameworks": ["jest"], "commands": ["npm --prefix services/payments test -- capture refund"],
+        "state_setup": [{ "state": "authorized", "recipe": "factories.payment({ state: 'authorized' }) with the stripe mock", "location": "services/payments/test/factories.ts:8" }],
+        "coverage": [{ "transition": "authorized->captured", "status": "covered", "tests": ["capture.test.ts"] }, { "transition": "authorized->voided", "status": "uncovered" },
+                     { "transition": "captured->refunded", "status": "covered", "tests": ["refund.test.ts"] }] },
+      "observability": { "logs": [{ "message": "captured payment %s for order %s", "level": "info", "transition": "authorized->captured", "location": "services/payments/src/capture.ts:50" }],
+        "metrics": [{ "name": "payments_capture_duration_seconds", "type": "histogram", "location": "services/payments/src/capture.ts:45" }] },
+      "debugging": { "queries": [{ "purpose": "authorizations close to expiry", "language": "sql", "store": "payments-db", "query": "SELECT id, order_id, authorized_at FROM payments WHERE state='authorized' AND authorized_at < now() - interval '6 days';" }] },
+      "change_guide": { "extension_points": [{ "location": "services/payments/src/stateMachine.ts:3", "description": "TRANSITIONS table; add new states here" }] }
+    },
+    {
+      "id": "notify.email-job", "name": "E-mail job", "kind": "job", "explicitness": "implicit", "unit": "notify-worker",
+      "summary": "Celery task with retry counter and sent_at timestamp; no terminal failure state after max retries.",
+      "domain_terms": ["email", "notification", "confirmation", "retry"], "capabilities": ["CAP-order-emails"], "business_rules": ["BR-004"],
+      "carriers": [{ "name": "email_jobs.attempts", "storage": "db", "location": "workers/notify/models.py:12" }, { "name": "email_jobs.sent_at", "storage": "db", "location": "workers/notify/models.py:13" }],
+      "states": [
+        { "name": "queued", "encoding": "sent_at IS NULL AND attempts = 0", "initial": true },
+        { "name": "retrying", "encoding": "sent_at IS NULL AND 0 < attempts < 5" },
+        { "name": "sent", "encoding": "sent_at IS NOT NULL", "terminal": true },
+        { "name": "abandoned", "encoding": "sent_at IS NULL AND attempts >= 5", "named_in_code": false, "intended": false, "description": "silently dropped, no alert" }
+      ],
+      "transitions": [
+        { "from": "queued", "to": "sent", "trigger": { "type": "event", "name": "order.paid" }, "guard": "sent_at IS NULL", "guard_enforcement": "app_check", "writers": ["workers/notify/tasks.py:20"], "tests": ["test_tasks.py::test_sends_once"] },
+        { "from": "queued", "to": "retrying", "trigger": { "type": "callback", "name": "SendGrid 5xx" }, "writers": ["workers/notify/tasks.py:27"] },
+        { "from": "retrying", "to": "sent", "trigger": { "type": "timer", "name": "celery retry countdown" }, "writers": ["workers/notify/tasks.py:20"] },
+        { "from": "retrying", "to": "abandoned", "trigger": { "type": "timer", "name": "max_retries exceeded" }, "writers": ["workers/notify/tasks.py:30"] }
+      ],
+      "invariants": ["An e-mail is sent at most once per (order_id, template)"],
+      "files": ["workers/notify/tasks.py", "workers/notify/models.py"], "tables": ["email_jobs"], "tests": ["test_tasks.py"],
+      "testing": { "frameworks": ["pytest"], "commands": ["pytest workers/notify -k tasks"], "fixtures": [{ "name": "email_job_factory", "location": "workers/notify/tests/conftest.py:10", "creates_state": "queued" }] },
+      "debugging": { "symptoms": [{ "symptom": "Customer never received confirmation e-mail", "likely_causes": ["job abandoned after 5 SendGrid failures (SM-003)"], "checks": ["email_jobs row attempts/sent_at"], "findings": ["SM-003"] }],
+        "stuck_detectors": [{ "state": "abandoned", "condition": "attempts >= 5 and sent_at is null", "query": "SELECT * FROM email_jobs WHERE sent_at IS NULL AND attempts >= 5;" }] },
+      "observability": { "logs": [{ "message": "email %s failed attempt %d", "level": "warning", "location": "workers/notify/tasks.py:28" }], "gaps": ["no metric or alert for abandoned jobs"] }
+    },
+    {
+      "id": "shop.checkout", "name": "Checkout (distributed)", "kind": "distributed", "explicitness": "implicit", "unit": "orders-svc",
+      "summary": "The cross-service checkout lifecycle: order pending + payment authorized, then settled when capture propagates.",
+      "carriers": [{ "name": "orders.status + payments.state", "storage": "db", "location": "services/orders/db/V3__orders.sql:7" }],
+      "states": [{ "name": "open", "encoding": "order pending, payment authorized", "initial": true }, { "name": "settled", "encoding": "order paid, payment captured", "terminal": true },
+                 { "name": "diverged", "encoding": "order cancelled, payment captured", "intended": false }],
+      "transitions": [{ "from": "open", "to": "settled", "trigger": { "type": "event", "name": "payment.captured" }, "writers": ["services/orders/src/main/java/shop/orders/PaymentListener.java:31"] },
+                      { "from": "open", "to": "diverged", "trigger": { "type": "event", "name": "cancel then payment.captured" }, "writers": ["services/orders/src/main/java/shop/orders/PaymentListener.java:33"] }],
+      "parts": [{ "machine_id": "orders.order", "role": "projection", "unit": "orders-svc" }, { "machine_id": "payments.payment", "role": "owner", "unit": "payments-svc" },
+                { "machine_id": "notify.email-job", "role": "executor", "unit": "notify-worker" }],
+      "invariants": ["Order and payment never disagree for more than one capture interval (30s) plus consumer lag"],
+      "files": ["services/orders/src/main/java/shop/orders/PaymentListener.java", "services/payments/src/capture.ts"]
+    }
+  ],
+  "findings": [
+    { "id": "SM-001", "machine_id": "orders.order", "class": "missing_transition", "title": "A payment captured after cancellation marks a cancelled order as paid and is never refunded",
+      "label": "confirmed", "evidence_method": ["static_trace"], "impact": "money", "reachability": "edge_case",
+      "sequence": [{ "step": "Customer cancels pending order; status=cancelled", "location": "services/orders/src/main/java/shop/orders/OrderController.java:88" },
+                   { "step": "capture-worker captures the still-authorized payment", "location": "services/payments/src/capture.ts:48" },
+                   { "step": "PaymentListener sets paid_at without checking status", "location": "services/orders/src/main/java/shop/orders/PaymentListener.java:33" }],
+      "consequence": "Customer is charged for a cancelled order; no refund event.", "expected": "A late capture on a cancelled order triggers a refund.",
+      "smallest_fix": "Conditional update WHERE status='pending'; on 0 rows and status=cancelled, publish refund.requested.",
+      "regression_test": "Cancel order, deliver payment.captured; assert status=cancelled, paid_at null, refund.requested emitted.",
+      "detect_in_prod": "SELECT count(*) FROM orders WHERE status='cancelled' AND paid_at IS NOT NULL" },
+    { "id": "SM-002", "machine_id": "orders.order", "class": "check_then_act", "title": "Cancel endpoint reads status then writes without a lock; concurrent capture can interleave",
+      "label": "likely", "unverified_step": "whether the capture worker and cancel request can overlap within one transaction window in production", "evidence_method": ["static_trace"],
+      "impact": "money", "reachability": "edge_case",
+      "sequence": [{ "step": "cancel reads status=pending", "location": "services/orders/src/main/java/shop/orders/OrderController.java:90" },
+                   { "step": "PaymentListener writes paid", "location": "services/orders/src/main/java/shop/orders/PaymentListener.java:31" },
+                   { "step": "cancel writes cancelled over paid", "location": "services/orders/src/main/java/shop/orders/OrderController.java:92" }],
+      "consequence": "Paid order shown as cancelled; no refund.", "smallest_fix": "Use OrderService.transition with conditional UPDATE.", "regression_test": "Run cancel and capture concurrently 100x; assert never cancelled with paid_at set." },
+    { "id": "SM-003", "machine_id": "notify.email-job", "class": "stuck_state", "title": "E-mail jobs that exhaust retries are silently abandoned",
+      "label": "confirmed", "evidence_method": ["static_trace", "test_read"], "impact": "user_visible", "reachability": "normal_use",
+      "sequence": [{ "step": "SendGrid returns 5xx five times", "location": "workers/notify/tasks.py:27" }, { "step": "max_retries exceeded; task ends without marking failure", "location": "workers/notify/tasks.py:30" }],
+      "consequence": "Customer gets no confirmation; nobody is alerted.", "smallest_fix": "Add failed state + metric + alert; dead-letter for manual resend.",
+      "regression_test": "Mock SendGrid 5xx x5; assert job state=failed and metric incremented.", "detect_in_prod": "SELECT count(*) FROM email_jobs WHERE sent_at IS NULL AND attempts >= 5" }
+  ],
+  "testing": {
+    "strategy": "Unit tests per service, Testcontainers integration tests in orders-svc, Playwright e2e for checkout. No cross-service contract tests.",
+    "frameworks": [{ "name": "junit5", "units": ["orders-svc"], "kind": "unit/integration" }, { "name": "testcontainers", "units": ["orders-svc"], "kind": "integration" },
+                   { "name": "jest", "units": ["payments-svc"], "kind": "unit" }, { "name": "pytest", "units": ["notify-worker"], "kind": "unit" }, { "name": "playwright", "units": ["web"], "kind": "e2e" }],
+    "commands": [{ "command": "./mvnw -pl services/orders verify", "scope": "orders-svc", "purpose": "test" }, { "command": "npm --prefix services/payments test", "scope": "payments-svc", "purpose": "test" },
+                 { "command": "pytest workers/notify", "scope": "notify-worker", "purpose": "test" }],
+    "conventions": ["Java tests mirror package structure under src/test/java; *IT for integration (Testcontainers)", "Use OrderFixtures / factories, never raw SQL inserts",
+                    "Kafka is tested with the embedded broker in OrdersIT", "payments-svc mocks Stripe through test/stripeMock.ts"],
+    "fixtures": [{ "name": "OrderFixtures", "location": "services/orders/src/test/java/shop/orders/OrderFixtures.java:1", "unit": "orders-svc", "purpose": "orders in any state" }],
+    "test_map": [{ "test": "services/orders/src/test/java/shop/orders/PaymentListenerTest.java", "covers": ["services/orders/src/main/java/shop/orders/PaymentListener.java"] }],
+    "gaps": ["No contract tests between payments-svc and orders-svc for payment.* events", "No concurrency tests for order transitions"]
+  },
+  "operations": {
+    "observability": { "logging": "JSON logs to Loki; order_id in MDC", "metrics": "Micrometer/Prometheus; Grafana dashboard 'Orders'", "tracing": "OpenTelemetry, W3C traceparent propagated through Kafka headers", "dashboards": ["Grafana: Orders", "Grafana: Payments"] },
+    "runbooks": [{ "title": "Customer charged for cancelled order", "symptom": "support ticket: charged after cancel", "machines": ["orders.order", "payments.payment"],
+                   "steps": ["Run the 'orders charged after cancellation' query", "Verify the payment is captured in payments-db", "Refund through payments-svc", "Repair the order through OrderService.repairCancelledPaid"] }],
+    "config": [{ "name": "EMAIL_MAX_RETRIES", "locs": ["workers/notify/settings.py:8"], "effect": "BR-004" }, { "name": "STRIPE_API_KEY", "locs": ["services/payments/src/config.ts:4"], "secret": true }],
+    "feature_flags": [{ "name": "orders.auto-refund-late-capture", "locs": ["services/orders/src/main/resources/application.yml:55"], "effect": "auto refund on late capture" }],
+    "scheduled_jobs": [{ "name": "capture-worker", "schedule": "every 30s", "loc": "services/payments/src/capture.ts:30" }, { "name": "expire-authorizations", "schedule": "hourly", "loc": "services/payments/src/expire.ts:10" }]
+  },
+  "change_guide": {
+    "how_to_add_feature": ["Find the capability and machines with `sysmap.py feature --text ...`", "Add/extend the API in the owning unit (controller -> service -> repository)",
+                           "Route any state change through the machine's transition point", "Publish an event if another unit must react; add a consumer test there", "Add tests per transition + update the map (incremental refresh)"],
+    "definition_of_done": ["Unit + integration tests pass for touched units", "No new direct writes to status columns outside transition points", "Events documented (topic, payload, consumers)"],
+    "pitfalls": ["Kafka consumers get duplicates; make handlers idempotent", "Do not call Stripe outside payments-svc"],
+    "review_checklist": ["Are new states handled by every reader (DTOs, UI switches, queries)?", "Is every new transition guarded (conditional update / lock)?"],
+    "patterns": [{ "name": "Conditional state update", "description": "UPDATE t SET state=:to WHERE id=:id AND state=:from; treat 0 rows as a lost race", "example": "services/payments/src/capture.ts:48" },
+                 { "name": "Transactional outbox", "description": "Not used yet; recommended for order events (ADR candidate)" }]
+  },
+  "insights": {
+    "start_here": [{ "path": "services/orders/src/main/java/shop/orders/OrderService.java", "why": "core of the order lifecycle" }, { "path": "services/payments/src/capture.ts", "why": "where money moves" }],
+    "hotspots": [{ "file": "services/orders/src/main/java/shop/orders/PaymentListener.java", "churn": 23, "signals": 31, "importance": 4.2, "why": "status writes + consumer + no guard" },
+                 { "file": "web/src/pages/OrderPage.tsx", "churn": 41, "signals": 12, "importance": 1.1, "why": "high churn UI switch on order status" }],
+    "co_change": [{ "a": "services/orders/src/main/java/shop/orders/OrderDto.java", "b": "web/src/pages/OrderPage.tsx", "count": 9, "crosses_units": true }],
+    "module_cycles": [],
+    "risks": [{ "id": "R-1", "title": "Order and payment state can diverge (no outbox, non-idempotent consumer)", "severity": "high", "evidence": ["services/orders/src/main/java/shop/orders/PaymentListener.java:31"], "recommendation": "conditional update + refund on late capture; outbox for order events" }],
+    "tech_debt": [{ "title": "Two writers bypass OrderService.transition", "area": "orders-svc", "effort": "S", "impact": "removes SM-001/SM-002 class of bugs", "evidence": ["services/orders/src/main/java/shop/orders/PaymentListener.java:31", "services/orders/src/main/java/shop/orders/OrderController.java:88"] }],
+    "recommendations": [{ "title": "Introduce contract tests for payment.* events", "rationale": "enum drift between payments-svc and orders-svc is unchecked", "priority": "high", "refs": ["shop.checkout"] }],
+    "open_questions": [{ "question": "Does analytics-svc rely on order.cancelled ordering?", "context": "order.cancelled has no consumer in scope", "ask": "analytics team" }],
+    "decomposition": { "tiers": [["payments-svc::src"], ["orders-svc::cart"], ["orders-svc::orders"]], "candidate_boundaries": [] }
+  },
+  "unreviewed_candidates": [{ "location": "web/src/hooks/useCheckout.ts:12", "signals": ["bool_cluster", "status_branch"], "reason": "frontend checkout flags not traced in this run" }],
+  "dismissed": [{ "location": "services/orders/src/main/java/shop/config/Features.java:10", "reason": "independent feature toggles, not a lifecycle" }],
+  "fix_candidates": [{ "id": "FIX-1", "machine_id": "orders.order", "finding_ids": ["SM-001", "SM-002"], "title": "Route all order status writes through OrderService.transition with conditional updates",
+                       "acceptance_criteria": ["Given a cancelled order, when payment.captured arrives, then the order stays cancelled and refund.requested is emitted",
+                                               "Given concurrent cancel and capture, then the final state is never cancelled with paid_at set"], "risk": "medium",
+                       "estimated_files": ["PaymentListener.java", "OrderController.java", "OrderService.java"] }]
+}
