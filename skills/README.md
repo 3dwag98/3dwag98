@@ -51,9 +51,9 @@ The output goes to `docs/state-machines/`:
 ## Feed it to other skills
 
 ```bash
-python3 -I state-machine-map/scripts/query_map.py \
+python3 -I .claude/skills/state-machine-map/scripts/query_map.py \
   --map docs/state-machines/state-machine-map.json --text "<Jira summary + description + AC>"
-git diff --name-only main... | python3 -I state-machine-map/scripts/query_map.py \
+git diff --name-only main... | python3 -I .claude/skills/state-machine-map/scripts/query_map.py \
   --map docs/state-machines/state-machine-map.json --files - --format json
 ```
 
