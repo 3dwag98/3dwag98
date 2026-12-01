@@ -68,8 +68,8 @@ audit, a large monolith, microservices, PR review, a Jira context lookup and an 
 ## Try it
 
 ```bash
-python3 -I state-machine-map/scripts/scout.py --root /path/to/repo --out /tmp/sm-work
-python3 -I state-machine-map/scripts/validate_map.py skills/state-machine-map/examples/sample-map.json
-python3 -I state-machine-map/scripts/query_map.py --map skills/state-machine-map/examples/sample-map.json \
+python3 -I skills/state-machine-map/scripts/scout.py --root /path/to/repo --out /tmp/sm-work
+python3 -I skills/state-machine-map/scripts/validate_map.py skills/state-machine-map/examples/sample-map.json
+python3 -I skills/state-machine-map/scripts/query_map.py --map skills/state-machine-map/examples/sample-map.json \
   --text "customer charged after cancelling order" --no-stale-check
 ```
