@@ -1,75 +1,91 @@
-# state-machine-map
+# system-context-map
 
-An agent skill for Claude Code and other agents that read skills. It finds the **implicit state machines** in a
-large monolith or a microservices estate: status fields, boolean-flag clusters, nullable timestamps,
-retry/lease/job lifecycles, sagas, event-driven status mirrors and workflow engines. It reports the ones that
-can get stuck, reach impossible states or race, and writes a **schema-validated context map** that other
-skills (jira-to-pr, code review, test generation, planning) can query per ticket.
+A local, offline agent skill that turns a large monolith, a legacy codebase or a microservices estate into one
+**evidence-backed system context map**: architecture (C4/arc42), the functional domain (capabilities, business rules,
+glossary), every implicit and explicit **state machine** with its bugs, the test landscape, operations/debugging
+playbooks and a change guide. The map is consumed by:
 
-It builds on Steve Ruiz's prompt *"find all of the implicit state machines in my app"* and on the skills
-and write-ups listed in [`RESEARCH.md`](state-machine-map/RESEARCH.md).
+- **jira-to-pr and other implementation agents**: per-ticket context packs with invariants, writers, readers, files likely to change, blast radius, tests and a definition of done;
+- **test creation and maintenance**: a transition coverage matrix, state-setup recipes, fixtures and prioritized Given/When/Then tests;
+- **production debugging**: symptom, log line or error to machines, likely causes, diagnostic queries, stuck detectors and runbooks;
+- **feature work**: extension points, checklists, patterns and contracts to review;
+- **humans**: one self-contained offline HTML document (`system-map.html`).
 
-## Install
+Everything runs on Python 3.9+ with the **standard library only**: no pip, no network, no CDN, no GitHub needed to install or run it.
+
+## Install (local)
+
+Copy or unzip the `system-context-map/` folder anywhere (download this repo as a ZIP, or `git clone` it; nothing at runtime needs GitHub), then:
 
 ```bash
-# Claude Code, personal (all projects)
-git clone --depth 1 https://github.com/3dwag98/3dwag98 /tmp/sms
-cp -r /tmp/sms/skills/state-machine-map ~/.claude/skills/
-
-# or per project
-cp -r /tmp/sms/skills/state-machine-map <your-repo>/.claude/skills/
+python3 system-context-map/install.py --user                 # all projects: ~/.claude/skills/system-context-map
+python3 system-context-map/install.py --project /path/repo   # one repo: /path/repo/.claude/skills/system-context-map
+python3 system-context-map/install.py --project /path/repo --mcp   # + register the MCP server in /path/repo/.mcp.json
+python3 system-context-map/install.py --check                # self-test
 ```
-
-The scripts need Python 3.9+ and nothing else. Install `jsonschema` (`pip install jsonschema`) for full schema validation.
+For other agent tools, copy the folder into their skills directory (`--dest <dir>`), or point them at `SKILL.md`.
+On Windows, use `py` instead of `python3`.
 
 ## Use
 
+In Claude Code (or any agent that reads skills):
 ```
-Find all of the implicit state machines in my app and build the state machine map.
-Map the state machines across services orders-svc, payments-svc and billing-svc.
-Refresh the state machine map.
-Review this PR for state-machine regressions.
+Build the system context map for this repo.
+Find all of the implicit state machines in my app.
+Map orders-svc, payments-svc and billing-svc and how their lifecycles connect.
+Refresh the system map.
 ```
+Output in `docs/system-map/`:
 
-The output goes to `docs/state-machines/`:
-
-| File | Purpose |
+| File | What |
 |---|---|
-| `state-machine-map.json` | Canonical map ([schema](state-machine-map/schemas/state-machine-map.schema.json)): machines, states, transitions, every writer `path:line`, guards, events, invariants, findings |
-| `lookup.json` | Inverted index: term / file / table / topic / endpoint → machine ids |
-| `index.md`, `machines/<id>.md`, `findings.md` | Human-readable pages with Mermaid diagrams |
+| `system-map.json` | canonical map ([schema v2](system-context-map/schemas/system-map.schema.json)) |
+| `system-map.html` | single offline document: overview, architecture, domain, data and integration, state machines, findings, testing, operations, change guide, insights, provenance |
+| `lookup.json` | token/file → entity index for non-Python consumers |
+| `index.md`, `machines/*.md`, `findings.md` | git-diffable Markdown views with Mermaid |
 
-## How it works
-
-1. **Scout** (`scripts/scout.py`, deterministic): finds services/modules, signal hits, hotspot files and messaging topics. It reads no code for meaning, so it costs no model tokens.
-2. **Plan**: one slice per service or module, money and data flows first. Progress is checkpointed, so a run can resume.
-3. **Extract**: one subagent per slice, in parallel. Every state, transition and finding cites `path:line`. Findings are labelled Confirmed, Likely or Smell.
-4. **Correlate**: lifecycles that span services are joined into one. They are then checked for dual writes, idempotency, ordering, enum drift, compensations, DLQ handling and timeouts.
-5. **Verify**: every finding is re-traced, and false positives are dropped and counted.
-6. **Write** the map, then **refresh** it incrementally from `git diff`.
-
-## Feed it to other skills
-
+A quick **structural map without any model passes** takes minutes, even on large repos:
 ```bash
-python3 -I .claude/skills/state-machine-map/scripts/query_map.py \
-  --map docs/state-machines/state-machine-map.json --text "<Jira summary + description + AC>"
-git diff --name-only main... | python3 -I .claude/skills/state-machine-map/scripts/query_map.py \
-  --map docs/state-machines/state-machine-map.json --files - --format json
+S=~/.claude/skills/system-context-map/scripts
+python3 -I $S/scout.py --root . --out docs/system-map/.work
+python3 -I $S/sysmap.py bootstrap --scout docs/system-map/.work/scout.json --out docs/system-map/system-map.json
+python3 -I $S/sysmap.py --map docs/system-map/system-map.json finalize
+python3 -I $S/render_html.py --map docs/system-map/system-map.json
 ```
 
-[`templates/consumer-snippet.md`](state-machine-map/templates/consumer-snippet.md) has a ready-made
-step to paste into jira-to-pr or any implementation skill.
-
-## Without the skill
-
-[`PROMPTS.md`](state-machine-map/PROMPTS.md) has copy-paste prompt variants: the one-liner, a single-repo
-audit, a large monolith, microservices, PR review, a Jira context lookup and an incremental refresh.
-
-## Try it
+## Consume
 
 ```bash
-python3 -I skills/state-machine-map/scripts/scout.py --root /path/to/repo --out /tmp/sm-work
-python3 -I skills/state-machine-map/scripts/validate_map.py skills/state-machine-map/examples/sample-map.json
-python3 -I skills/state-machine-map/scripts/query_map.py --map skills/state-machine-map/examples/sample-map.json \
-  --text "customer charged after cancelling order" --no-stale-check
+python3 -I $S/sysmap.py ticket  --text "PROJ-42 Refund automatically when a cancelled order gets charged"
+python3 -I $S/sysmap.py tests   orders.order
+python3 -I $S/sysmap.py debug   --text "customer never got the confirmation email; log: email 7f3a failed attempt 5"
+python3 -I $S/sysmap.py feature --text "partial refunds for shipped orders"
+git diff --name-only main... | python3 -I $S/sysmap.py files -
 ```
+MCP (Claude Code, Claude Desktop, Cursor, VS Code…): see [`templates/consumer-snippet.md`](system-context-map/templates/consumer-snippet.md). It contains
+registration snippets and drop-in steps for jira-to-pr, test, debugging and feature agents.
+
+## Try it on the example
+
+```bash
+cd system-context-map && cp examples/sample-map.json /tmp/system-map.json
+python3 -I scripts/sysmap.py --map /tmp/system-map.json finalize
+python3 -I scripts/render_html.py --map /tmp/system-map.json      # open /tmp/system-map.html
+python3 -I scripts/sysmap.py --map /tmp/system-map.json debug --text "charged for a cancelled order"
+```
+
+## Contents
+
+| Path | Purpose |
+|---|---|
+| `system-context-map/SKILL.md` | the workflow the agent follows |
+| `scripts/scout.py` | deterministic harvest: units, stack, entrypoints, tables, topics, tests, config, telemetry, import graph, git churn, state signals |
+| `scripts/sysmap.py` | bootstrap / merge / finalize / validate / render-md and the context packs (ticket, files, tests, debug, feature, machine, search) |
+| `scripts/mcp_server.py` | stdio MCP server over the same packs |
+| `scripts/render_html.py` | single-file offline HTML report |
+| `scripts/smap_core.py` | shared library |
+| `references/` | extraction guide and worker prompts, detection signals, bug taxonomy, distributed checks, document structure |
+| `schemas/system-map.schema.json` | output contract (JSON Schema 2020-12) |
+| `templates/` | worker fragment shape, consumer integration, steering config |
+| `PROMPTS.md` | copy-paste prompt variants for tools without skills |
+| `RESEARCH.md` | prior art this builds on |

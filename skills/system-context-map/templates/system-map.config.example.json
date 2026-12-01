@@ -1,0 +1,11 @@
+{
+  "title": "Acme platform",
+  "notes": [
+    "Billing and payouts are the riskiest flows; analyse services/billing and services/payouts first.",
+    "legacy/ is generated SOAP stubs; skip it."
+  ],
+  "focus": ["services/billing", "services/payouts"],
+  "only": [],
+  "exclude": ["legacy/", "third_party/", "docs/generated/"],
+  "link": "vscode://file/{root}/{path}:{line}"
+}
